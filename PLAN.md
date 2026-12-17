@@ -1,4 +1,4 @@
-# Analog Autonomous Car — Project Plan
+# Analog Autonomous Car — Project Plan (v2)
 
 > Living reference for the whole project. Update it when a decision is made or changes.
 > Last updated: 2026-12-17 · Target finish: May–June 2027
@@ -6,356 +6,392 @@
 Every item in this plan is tagged:
 
 - **[DECIDED]** — agreed with Anay. Change only by explicit decision.
-- **[PROPOSED]** — a suggestion Anay has not rejected. Treat as the default until reviewed.
-- **[OPEN]** — needs Anay's answer. Collected in [Section 11](#11-open-questions).
+- **[RECOMMENDED]** — Claude's proposal, with reasons and alternatives. It is the default until Anay accepts, changes or rejects it.
+- **[DISCUSS]** — a genuine design choice that Claude doesn't have a strong lean on yet, or that should be decided with data.
+
+Prices are rough, from memory and quick searches in Dec 2026. Check them before buying.
 
 ---
 
 ## 1. Goal and success criteria
 
 **Goal [DECIDED].** A modified brushed RC car drives autonomously through a maze made of cardboard boxes,
-including layouts it has never seen, and **every decision is made by a custom analog neural-network PCBA**.
-The only digital part is an MCU that loads the trained weights into digital potentiometers.
+including layouts it has never seen. **Every driving decision is made by a custom analog neural-network PCBA.**
+The only digital part is an MCU that loads the trained weights.
 
-**Why.** Learn analog computing for AI inference end to end (ML, circuit design, PCB, sim-to-real),
-and produce a flagship resume project.
+**Why.** To learn analog computing for AI inference end to end (ML, circuit design, PCB, sim-to-real),
+and to produce a flagship resume project.
 
-**Success criteria [PROPOSED — Anay to confirm the numbers]:**
+**Success criteria [RECOMMENDED].**
 
 | # | Criterion | Target |
 |---|-----------|--------|
-| S1 | Completes unseen physical maze layouts (long bends, sharp turns) without touching a wall | ≥ 8 of 10 runs, ≥ 3 different layouts |
-| S2 | Signal path sensor → network → actuators is fully analog during driving | MCU idle or unplugged while driving |
-| S3 | Network trained by Anay with own PyTorch code, every line understood | Code walkthrough possible without notes |
-| S4 | Sim policy and hardware board agree | Board output within ±5% of full scale of PyTorch output across test inputs |
-| S5 | Documented and demoable | README, write-up, demo video, schematics, training code |
+| S1 | Completes unseen physical maze layouts (long bends, sharp turns, 90° corners) without touching a wall | ≥ 8 of 10 runs across ≥ 3 layouts never used in tuning |
+| S2 | The sensor → network → actuator path is analog while driving | MCU unplugged after weights load, car still drives (show this in the demo) |
+| S3 | The network is trained with Anay's own PyTorch code | Anay can derive backprop and the PPO loss on a whiteboard |
+| S4 | The board matches the model | Every neuron output within ±3% of full scale of the PyTorch prediction after calibration |
+| S5 | It can be reproduced | Training, LTspice and KiCad files in the repo, plus a write-up and a demo video |
 
-**Ground rules [DECIDED]:** no part is ruled out for being hard; no purchases until the simulator shows the
-idea is viable (Viability Gate, Phase 4); budget under ~$2,000; Anay approves every important design step,
-while premade tool setup can be skipped.
+**Ground rules [DECIDED]:** nothing is ruled out because it is hard. No purchases until the sim proves the idea
+(the Viability Gate). Budget under about $2,000. Anay approves every important step; premade tool setup can be fast-tracked.
 
 ---
 
-## 2. System overview
+## 2. Where Claude would change the current plan
+
+These are places where Claude thinks the plan as stated could be better. Each needs Anay's call.
+
+### 2.1 Keep the brushed motor, but rethink the steering servo
+**Brushed is the right call.** A brushless motor needs commutation, meaning three phases switched in step with
+rotor position. Doing that in analog is possible but is a separate project. A brushed motor runs straight from an analog H-bridge or a linear amp.
+
+**The steering servo is the weak point.** A hobby servo is controlled by a 1–2 ms pulse every 20 ms and has
+its own controller chip inside. Feeding it an analog-generated pulse is legal under "everything analog",
+but the servo's internal chip then closes the position loop digitally (most modern servos are digital).
+**Recommendation:** open the servo, keep its motor, gearbox and feedback pot, remove its board, and build
+an **analog position loop** on our PCB: network output voltage → error amplifier (PD) → H-bridge → motor, with the pot as feedback.
+That makes the steering truly analog and teaches control loop design, and it costs about $15 plus a spare servo. See D4 for the options.
+
+### 2.2 Spread the 8 sensors from side to side, not just across the front
+Wall-following and taking corners depend on seeing the side walls. If all 8 sensors point roughly forward, the car
+is blind to a wall beside it until the turn is too late. **Recommendation:** a fan of sensors at
+about ±90°, ±55°, ±25°, ±8°. The exact angles get tuned in the sim in Phase 1, and the network gets to "choose" them that way.
+
+### 2.3 Consider writing our own simulator alongside F1Tenth Gym
+F1Tenth Gym is a good, quick start for the baseline [DECIDED for Phase 0]. Two concerns for later:
+- **RL needs millions of steps.** F1Tenth Gym steps one car at a time in Python/Numba. A small 2D sim written in
+  PyTorch (kinematic bicycle model + ray casting against wall segments) can step **thousands of cars in parallel**,
+  which could make RL training minutes instead of hours.
+- **Understanding.** Anay wants to understand every detail. Our own sim is about 300 lines of code Anay writes and owns, including the IR sensor model.
+
+**Recommendation:** Phase 0 uses F1Tenth Gym as planned. In Phase 1, write a vectorized sim and check that it matches F1Tenth Gym on the same maps (same car, same controller, similar paths). Then use our sim for training and keep F1Tenth Gym as an independent check. (D9)
+
+### 2.4 Give the network a little memory
+A pure feed-forward MLP reacts only to what it sees this instant. That is enough for a corridor, but it can
+oscillate in tight S-bends and can't tell "I'm turning into a corner" from "I'm leaving one". **Recommendation:** test in the sim
+whether adding **analog memory** helps. Two cheap options:
+(a) feed the network a low-pass-filtered copy of 2–4 of the inputs (an RC filter, so no extra digipots), or
+(b) one leaky-integrator hidden neuron fed back into itself (a tiny analog RNN).
+If it helps, this is a strong extra result for the write-up: an analog recurrent network. (D11)
+
+### 2.5 Re-check digipots against multiplying DACs before buying
+Digipots were chosen [DECIDED], and they remain the default. A **multiplying DAC** (MDAC: an R-2R ladder you feed an analog
+voltage into) is the other standard way to build a digitally set analog gain. It has much better ratio accuracy (8–12 bits)
+and gives **signed weights directly** in a bipolar setup, at a higher cost per weight. Both are still "digital loads the weight,
+analog does the multiply". **Recommendation:** breadboard one neuron with each in Phase 6 (about $30 of parts) and choose using measured data. (D5)
+
+---
+
+## 3. System overview
 
 ```
- 8 × IR distance sensors ──► analog conditioning ──► Layer 1 ──► activation ──► Layer 2 ──► steering actuator
-  (analog voltage out)       (filter, offset,       (digipot     (diode /      (digipot      drive motor
-                              gain, buffer)          weights +    transistor)   weights +
-                                                     summing                    summing
-                                                     op-amps)                   op-amps)
-                                    ▲
-                    MCU ─ SPI ─► digipots   (loads weights once at power-up, then idle)
+ 8 × distance sensors ──► conditioning ──► Layer 1 ──► activation ──► Layer 2 ──► steering position loop ──► steering motor
+  (fan ±90°)              (filter, offset,  (weights +   (precision    (weights +   speed stage ──────────────► drive motor
+                           gain, inverter)   summing)     rectifier)    summing)
+                                  ▲
+                  MCU ─ SPI ─► weight elements   (loads weights at power-up, then can be unplugged)
 ```
 
-| Block | Implementation | Status |
+**Not in v1 scope [DECIDED]:** memristors (cost), neuromorphic hardware (after this project), optical computing,
+"drive to a point" (v2).
+
+---
+
+## 4. Design decisions with options
+
+### D1 — Which RC car? [RECOMMENDED: 1/16 brushed with a standard-size servo, or a Tamiya TT-02 kit]
+
+Car size sets everything else: maze size, corridor width, sensor range and turning radius. A smaller car means a maze
+you can actually build in a room and sensors that work at their best range.
+
+| Option | Scale / approx. price | Pros | Cons |
+|--------|----------------------|------|------|
+| **A. 1/16 brushed "Donkey Car"-class truck** (e.g. Exceed Magnet / HSP 94186-type) | 1/16, ~$100–150 | Small turning circle (~1 m); maze fits a living room; standard 3-wire servo and plain brushed ESC; big hobby community uses these for autonomy | Cheaper build quality; parts vary by seller |
+| **B. Tamiya TT-02 kit** | 1/10 touring, ~$120–200 + servo/radio | You build it yourself, so you know every part; separate standard servo; 540 brushed motor; parts available for decades | 1/10 needs wider corridors (~80–100 cm); low ground clearance (fine indoors) |
+| **C. Traxxas Slash 2WD brushed** | 1/10, ~$300 | Very durable; brushed XL-5 ESC | Large turning circle (~1.5–2 m), so the maze gets big; ESC is digital (you'd replace it anyway) |
+| **D. Differential-drive robot chassis** (two DC motors, no steering) | ~$50–100 | Simplest fully analog actuation: two network outputs drive two motors directly; turns in place | Not a "car", so it loses some of the story; easier problem |
+
+**Claude's pick: A.** Tighter turns and a buildable maze matter more than build quality here. Pick B if you want the
+build to be part of the learning. Avoid C because of the turning circle. D is a fallback only.
+
+### D2 — Which distance sensor? [RECOMMENDED: Sharp GP2Y0A60SZ for v1, DIY analog IR as the stretch goal]
+
+| Option | Range / speed / price | Pros | Cons |
+|--------|----------------------|------|------|
+| **A. Sharp GP2Y0A21YK0F** | 10–80 cm, ~26 Hz (38 ± 10 ms), ~$13 | Classic, well documented, cheap | Slow: at 1 m/s the car moves ~4 cm per reading; output spikes from internal pulsing need filtering |
+| **B. Sharp GP2Y0A60SZ** (Pololu carrier) | 10–150 cm, ~60 Hz, ~$15–20 | Over twice as fast, longer range, smaller | Same internal-processing "black box" as A |
+| **C. Sharp GP2Y0A41SK0F** | 4–30 cm, ~$13 | Short minimum range: good for the ±90° side sensors close to walls | Too short to see far ahead |
+| **D. MaxBotix LV-EZ ultrasonic (analog out)** | up to ~6 m, ~20 Hz, ~$30 | Not affected by color | Wide beam; several sensors interfere unless triggered in sequence (a timing scheme); slow; costly |
+| **E. DIY analog IR rangefinder** (modulated IR LED + photodiode + analog lock-in demodulator) | 5–60 cm (tunable), fast, ~$5/ch | **Truly analog with no black box.** Rejects room light by design. The network learns the curve itself. Strong talking point | Measures reflected brightness, so dark tape or printing on a box reads as "farther"; a real design project of its own |
+
+**About "everything analog":** Sharp modules output an analog voltage, but inside they have an oscillator and a
+signal-processing chip. Claude suggests treating a sensor module as a sensor (like a photodiode), but it's your call.
+If you want purity, E answers it.
+
+**Claude's pick: B (forward and diagonal) plus C on the ±90° sides for v1.** Then design E in parallel
+during Phase 6 and swap it in if it works. Using cardboard boxes of one kind helps E a lot.
+
+### D3 — Network outputs [RECOMMENDED: steering + speed]
+- **Steering only, fixed speed.** Simplest; the network can't slow down for a sharp corner.
+- **Steering + speed (recommended).** The network learns to brake into corners. It costs one more output neuron (~9 more weights).
+  Clamp the speed range in hardware so the car can't run away.
+- **Left and right motor voltages.** Only with a differential-drive chassis (D1-D).
+
+### D4 — Steering actuator [RECOMMENDED: analog position loop]
+| Option | Truly analog? | Effort | Notes |
+|--------|---------------|--------|-------|
+| A. Stock servo + analog PWM (ramp + comparator) | Mostly; the servo's own chip is digital | Low | Quickest path to driving |
+| **B. Servo motor + pot, own analog PD loop** | **Yes** | Medium | Recommended. A classic control problem, and LTspice-simulatable |
+| C. Voice-coil / direct DC steering | Yes | High | Not worth it |
+
+Plan: build A first on the breadboard so the car can move early, then replace it with B on the PCB.
+
+### D5 — Weight element [DECIDED: digipots; RECOMMENDED: compare with MDACs on the breadboard]
+| Option | Resolution | Accuracy | Signed weights | Cost / weight | Notes |
+|--------|-----------|----------|----------------|---------------|-------|
+| **Digipot, 8-bit, multi-channel** (e.g. AD5204/AD5206, 4–6 ch) | 256 | End-to-end R ±20–30%, but ratio good | Needs inverted input (D7) | ~$2 | Dual ±2.5 V supply limits the signal swing |
+| **Digipot, 10-bit, high voltage** (e.g. AD5292-class) | 1024 | Better tolerance; ±15 V swing | Same | ~$4–6 | Fewer channels per chip, so more chips |
+| **Digipot, non-volatile** (e.g. MCP4361-class) | 256 | Similar | Same | ~$2 | Keeps weights with no MCU at all after programming. **Great for S2** |
+| **MDAC** (e.g. AD5426/AD5443, DAC8043-class) | 8–12 bit | Ratio ±1 LSB | **Native, with bipolar config** | ~$4–8 + an op-amp | Most accurate; more op-amps |
+
+**Claude's lean:** non-volatile digipots would let you physically remove the MCU after programming, which is a
+powerful demo for S2. Decide after the breadboard comparison.
+
+### D6 — Activation circuit [DISCUSS: decide in LTspice]
+| Option | Shape | Pros | Cons |
+|--------|-------|------|------|
+| **Precision rectifier (op-amp + diode)** | Clean ReLU | Accurate; temperature effects mostly cancelled | One more op-amp per neuron |
+| Plain diode clamp | Soft knee | Cheapest | Knee drifts ~−2 mV/°C; soft and temperature dependent |
+| BJT differential pair | tanh | Elegant and "physics does the math"; gives negative outputs | Gain depends on temperature (kT/q); needs matched transistors |
+| Op-amp saturation | Hard tanh | Free | Slow recovery from saturation; rails vary with battery |
+
+Claude leans to the **precision rectifier for v1** and the **differential pair as an experiment**, because it is the
+more impressive "physics computes" story. Whatever is chosen, its **measured** curve goes into training (Phase 3).
+
+### D7 — Signed weights [RECOMMENDED: inverted input + divider]
+- **A (recommended): one inverting buffer per input, so ±x both exist; a digipot as a divider between +x and −x gives the weight w ∈ [−1, +1]
+  in 256 steps.** One digipot channel per weight, plus 8 inverters total. Uses the digipot ratio, which is accurate, not the absolute resistance.
+- B: separate positive and negative branches subtracted by a difference amp. Uses 2 channels per weight. Worse.
+- C: MDAC in bipolar mode (if D5 goes that way).
+
+### D8 — Network size [DISCUSS: decide with the Phase 2 size study]
+Every weight is a physical part, so size directly sets cost, board area and calibration effort.
+
+| Network | Weights + biases | Notes |
+|---------|------------------|-------|
+| 8 → 4 → 2 | 46 | Probably too small for corners; test it |
+| **8 → 8 → 2** | **90** | Claude's starting guess |
+| 8 → 16 → 2 | 178 | Upper bound; board gets large |
+| 8 → 8 → 8 → 2 | 162 | Only if one hidden layer clearly fails |
+
+### D9 — Simulator [DECIDED: F1Tenth Gym first; RECOMMENDED: add our own vectorized sim]
+See 2.3. F1Tenth Gym (pin one commit; its API changed across versions) for Phase 0, then our own PyTorch sim
+validated against it for training.
+
+### D10 — Imitation expert [RECOMMENDED: pure pursuit on the maze's known centerline]
+| Expert | Pros | Cons |
+|--------|------|------|
+| Hand-written `A*(R−L)` controller | Already exists | The student can never beat its teacher; it inherits its flaws |
+| **Pure pursuit on the centerline** (the maze generator knows the true path) | Smooth, near-ideal driving; easy since the generator produces the centerline; it's a real robotics algorithm to learn | The expert sees "the future" the sensors can't, so some behavior can't be copied (this is fine and is exactly what RL then improves) |
+| Human driving with a gamepad in the sim | Fun; natural behavior | Noisy, slow to collect |
+
+### D11 — Memory in the network [DISCUSS: test in sim]
+See 2.4. Compare the MLP against MLP + low-pass inputs against MLP + one leaky recurrent neuron on the same held-out mazes.
+
+### D12 — Maze rules [RECOMMENDED: a single path with no dead ends for S1; branches as a stretch]
+| Maze type | What the car must do | Feasible with a reactive network? |
+|-----------|----------------------|-----------------------------------|
+| **A. One continuous path (like a track with bends and 90° corners)** | Never hit a wall | Yes. Recommended for S1 |
+| B. Branches and dead ends, goal = reach the exit | Choose a branch, escape dead ends | Only with a wall-following rule (e.g. always keep the left wall); dead ends need a U-turn, which a car with a 1 m turning circle can't do in a narrow corridor |
+| C. Open room with scattered boxes | Wander without crashing | Yes, but it is less impressive than a maze and overlaps with v2 |
+
+**Recommendation:** A for the main goal, with corridor width about 2.5× the car's width. If time allows, add B with
+a learned left-wall-following preference and **wide dead ends** the car can turn around in.
+
+### D13 — How "from scratch" [RECOMMENDED]
+| Part | Plan |
+|------|------|
+| MLP + backprop | NumPy with hand-derived gradients first, then PyTorch tensors + autograd with your own layer class (no `nn.Linear`) |
+| Optimizer | Write SGD with momentum by hand once, then use `torch.optim.Adam` (understanding it fully) |
+| Imitation + DAgger | Own code |
+| RL | REINFORCE by hand, then PPO by hand. No Stable-Baselines. Use CleanRL's single-file PPO only as a reference to check against |
+
+### D14 — Calibration [RECOMMENDED: board-in-the-loop fine-tuning]
+After the PCB is built, sweep known test inputs, measure every neuron output, fit a per-board model
+(gain error, offset, activation curve per neuron) and fine-tune the weights in PyTorch against that model.
+The measurement needs something to read voltages: **either the MCU's ADC (used only during calibration, then disconnected) or
+a USB oscilloscope/DAQ**. Claude recommends the MCU ADC because it can be automated; it is never in the loop while driving.
+
+---
+
+## 5. Phase map and timeline
+
+About 26 weeks, mid-December 2026 to mid-June 2027. Targets, not promises.
+
+| Phase | Dates (target) | Output |
 |-------|----------------|--------|
-| Sensors | ~8 front-facing IR distance sensors (e.g. Sharp GP2Y0A21YK0F, 10–80 cm, analog out) | ~8 IR [DECIDED]; part [OPEN Q2] |
-| Conditioning | Op-amp RC filters, offset and gain, buffers | All analog [DECIDED] |
-| Weights | Digital potentiometers, 256 taps, loaded over SPI | Digipots, no memristors [DECIDED] |
-| Neurons | Op-amp summing amplifiers | Analog MLP [DECIDED] |
-| Activation | Diode or transistor nonlinearity | [OPEN Q6] |
-| Outputs | Steering, and possibly speed | [OPEN Q3] |
-| Actuators | Analog drive of steering and brushed motor | All analog [DECIDED]; method [OPEN Q4] |
-| Training | Own PyTorch code, imitation learning then RL | [DECIDED] |
+| 0. Foundations | Dec 17 – Dec 31 | F1Tenth Gym running; baseline controller; MLP from scratch |
+| 1. Realistic simulator | Jan 1 – Jan 21 | IR model, maze generator, our vectorized sim validated against F1Tenth, eval harness |
+| 2. Imitation learning | Jan 22 – Feb 4 | First MLP beating the baseline on held-out mazes; size study (D8); memory study (D11) |
+| 3. Hardware-aware network | Feb 5 – Feb 18 | Policy that survives quantization, tolerances, clipping, real activation curve |
+| 4. Circuit design + **Viability Gate** | Feb 19 – Mar 11 | LTspice network matching PyTorch; go/no-go to buy |
+| 5. RL (PPO) | Mar 12 – Apr 1 (parallel with 6) | Policy that beats imitation |
+| 6. Breadboard + real sensors + car | Mar 12 – Apr 1 | One neuron per weight-element type, one full layer; real sensor and car data in the sim |
+| 7. PCB design, fab, bring-up | Apr 2 – Apr 29 | Assembled, calibrated board (plan for 2 revisions) |
+| 8. Car integration + real tuning | Apr 30 – May 27 | Car driving real mazes |
+| 9. Demo + write-up | May 28 – Jun 15 | Video, write-up, clean repo |
 
-**Not in scope for v1 [DECIDED]:** memristors (cost), neuromorphic/spiking hardware (after this project),
-optical computing (impractical), "drive to a point" navigation (v2).
-
----
-
-## 3. Phase map and timeline
-
-Roughly 26 weeks from mid-December 2026 to mid-June 2027. Dates are targets, not promises.
-
-| Phase | Weeks | Dates (target) | Output |
-|-------|-------|----------------|--------|
-| 0. Foundations | 2 | Dec 17 – Dec 31 | F1Tenth Gym running, 8-beam baseline controller, NN-from-scratch exercises |
-| 1. Realistic simulator | 3 | Jan 1 – Jan 21 | IR sensor model, random maze generator, rescaled car, evaluation harness |
-| 2. Imitation learning | 2 | Jan 22 – Feb 4 | First trained MLP that drives held-out mazes in sim |
-| 3. Hardware-aware network | 2 | Feb 5 – Feb 18 | Network that survives quantization, tolerances, clipping, analog activation |
-| 4. Circuit design + **Viability Gate** | 3 | Feb 19 – Mar 11 | LTspice network matching PyTorch; go/no-go to buy parts |
-| 5. RL fine-tuning | 3 | Mar 12 – Apr 1 (parallel with 6) | PPO-trained policy that beats the imitation policy |
-| 6. Breadboard + real sensors | 3 | Mar 12 – Apr 1 | One working analog neuron/layer, real sensor data fed back into sim |
-| 7. PCB design, fab, bring-up | 4 | Apr 2 – Apr 29 | Assembled, calibrated network PCBA |
-| 8. Car integration + real-world tuning | 4 | Apr 30 – May 27 | Car driving real cardboard mazes |
-| 9. Demo + write-up | 2–3 | May 28 – Jun 15 | Video, write-up, repo cleanup |
-
-Slack is built into Phases 8–9. If a phase slips by more than a week, re-plan here rather than silently
-compressing later phases.
+If a phase slips more than a week, re-plan here instead of silently squeezing later phases.
 
 ---
 
-## 4. Phase details
+## 6. Phase details
 
 ### Phase 0 — Foundations (Dec 17 – Dec 31)
-
-**0.1 Repo structure [PROPOSED]**
-
-```
-sim/        simulator wrapper, IR model, maze generator, vehicle params
-learn/      PyTorch models, imitation, RL, hardware-aware layers
-hw/         KiCad projects, LTspice files, BOM, datasheets/ notes
-firmware/   MCU weight loader
-analysis/   notebooks, plots, Monte Carlo results
-docs/       design notes, decision log, write-up
-```
-
-**0.2 F1Tenth Gym setup [DECIDED: use F1Tenth Gym].** Premade tool setup, can be fast-tracked.
-- The upstream repo (`f1tenth/f1tenth_gym`) has had API changes (old `gym` vs newer `gymnasium` interface,
-  v1.0 development branch). **Pin one exact commit** in `requirements.txt` and record it here.
-- Default lidar: 1080 beams over ~270°. We pick 8 beam indices whose angles match the planned IR sensor
-  mounting angles, then pass them through the IR sensor model (Phase 1).
-
-**0.3 Baseline controller [DECIDED].** Hand-written policy, e.g. `steering = A * (d_right − d_left)` using the
-8 beams, with constant speed. Purpose: confirm the sim, the beam selection and the evaluation loop work,
-and give a baseline score that every learned policy must beat.
-
-**0.4 Neural-network fundamentals [PROPOSED].** Anay wants to build the network from scratch and understand
-every detail. Suggested ladder, each step small:
-1. A 2-layer MLP in **NumPy with hand-derived backprop** on a toy regression (understand gradients).
-2. The same in **PyTorch tensors + autograd**, without `nn.Linear` (own weight tensors, own layer class).
-3. Training loop, loss, optimizer (write SGD by hand once, then use `torch.optim.Adam`).
-4. Later phases add custom hardware-aware layers on top of this same code.
-
-**Exit criteria:** sim runs; baseline drives a simple track; MLP-from-scratch fits a toy function and Anay can
-explain every line.
+- Repo layout: `sim/`, `learn/`, `hw/` (KiCad, LTspice, BOM), `firmware/`, `analysis/`, `docs/`.
+- F1Tenth Gym, pinned commit. Pick 8 lidar beams at the angles from 2.2.
+- Baseline `steering = A*(R − L)` [DECIDED], constant speed. Tune A, record scores.
+- MLP from scratch (D13, steps 1–2) on a toy regression problem.
+- **Exit:** baseline drives a simple track; Anay can explain every line of the MLP code.
 
 ### Phase 1 — Realistic simulator (Jan 1 – Jan 21)
-
-The sim is only useful if it lies in the same ways the hardware will. [PROPOSED unless marked]
-
-**1.1 IR sensor model.** Replace ideal lidar distance with what an IR sensor actually outputs:
-- **Nonlinear voltage curve** (roughly inverse of distance; for the GP2Y0A21: ~0.4 V at 80 cm to ~3.1 V at 10 cm).
-  The network sees voltage, not distance, exactly as the hardware will.
-- **Fold-back below minimum range**: below ~10 cm the output voltage *drops* again, so a very close wall looks
-  far away. Model it, and handle it physically (mount sensors ≥ 10 cm behind the bumper) — see Risk R3.
-- **Max range clipping**, **beam cone** (several lidar rays averaged per sensor), **update latency**
-  (~38 ms ± 10 ms per datasheet), **noise**, and **part-to-part spread** of the curve.
-- **[DECIDED]** Error numbers come from datasheets of the chosen parts (sensor, op-amps, digipots, resistors),
-  injected into the sim, and the network is trained in that noisy environment.
-
-**1.2 Random maze generator.** Produce F1Tenth-compatible map images (PNG + YAML) of box-like walls with long
-bends, sharp turns, varying corridor widths. Split into **training layouts** and **held-out test layouts** that
-are never trained on — the measure of generalization to unseen mazes **[DECIDED requirement]**.
-Maze topology depends on [OPEN Q9].
-
-**1.3 Vehicle model.** Rescale F1Tenth's 1/10-scale single-track model (wheelbase, max steer, max speed, mass)
-to the chosen RC car [OPEN Q1]. Measure real values once the car is bought and update.
-
-**1.4 Domain randomization.** Each episode samples sensor curves, noise, latency, friction and speed within
-datasheet ranges, so the policy does not overfit to one "perfect" car.
-
-**1.5 Evaluation harness.** One script that runs any policy on N held-out mazes × M random seeds and reports:
-completion rate, collisions, mean speed, minimum wall clearance. Every later result is reported with it.
-
-**Exit criteria:** baseline controller re-evaluated with the realistic sensor model; numbers logged.
+- **IR sensor model** from the chosen datasheet (D2): voltage-vs-distance curve, fold-back below the minimum range,
+  max-range clip, beam cone (average several rays), update latency, noise, part-to-part curve spread.
+  Inject datasheet errors [DECIDED].
+- **Maze generator**: grid-based mazes of box-sized wall segments with long bends and 90° corners (D12), with the centerline saved
+  for the expert (D10). Separate **training** and **held-out test** layouts [DECIDED: must generalize].
+- **Vehicle model** scaled to the chosen car (D1); remeasured on the real car in Phase 6.
+- **Our vectorized sim** (D9), checked against F1Tenth Gym.
+- **Domain randomization**: per-episode sensor curves, noise, latency, friction, speed.
+- **Eval harness**: completion rate, collisions, mean speed, minimum clearance on N held-out mazes × M seeds.
 
 ### Phase 2 — Imitation learning (Jan 22 – Feb 4)
-
-**Why imitation first, honestly assessed [DECIDED: imitation then RL].** Anay's reason is exposure to two ML
-methods; if that were the only benefit, RL alone would be preferred. It is more than that:
-- It is **supervised learning** (the foundation of most ML): datasets, train/val split, loss, overfitting.
-- It teaches **distribution shift**: a cloned policy drifts into states the expert never visited and crashes.
-  Fixing it with **DAgger** is a real, distinct concept.
-- It gives a **working network weeks earlier**, which unblocks hardware design (Phases 3–4) while RL is still
-  being tuned.
-- It gives RL a **good starting point**; PPO from random weights on a tiny, noisy network can be slow and finicky.
-
-So both stay. Imitation is time-boxed to two weeks so it does not delay RL.
-
-**Steps:**
-1. Choose the **expert** [OPEN Q10]: the hand-written controller, or a "privileged" planner that sees the whole
-   map (better driving than any 8-sensor policy, so the student learns behavior it can't derive itself).
-2. Record (8 sensor voltages → steering [, speed]) pairs over many training mazes.
-3. Train the from-scratch MLP (behavior cloning, MSE loss).
-4. Evaluate on held-out mazes; observe failures from distribution shift.
-5. Implement **DAgger**; re-evaluate.
-6. **Network size study**: find the smallest hidden layer that still works (e.g. 8→4→1 up to 8→16→2).
-   Every weight is a physical digipot channel, so smaller is cheaper and easier to calibrate.
-
-**Exit criteria:** an MLP beats the baseline controller on held-out mazes; chosen network size recorded here.
+**Why keep imitation [DECIDED: imitation then RL].** Anay's reason was exposure to two methods, and RL is preferred if imitation adds nothing
+significant. It does add something:
+it teaches supervised learning (the basis of most ML), it shows **distribution shift** (the cloned car drifts into
+states the expert never visited) and its fix, **DAgger**, it produces a working network weeks earlier so hardware design isn't waiting on RL, and it gives PPO a good starting point.
+It is time-boxed to two weeks.
+- Expert = pure pursuit (D10). Record (sensor voltages → steering, speed).
+- Behavior cloning → evaluate → DAgger → evaluate.
+- Size study (D8) and memory study (D11).
+- **Exit:** beats the baseline on held-out mazes; network size chosen.
 
 ### Phase 3 — Hardware-aware network (Feb 5 – Feb 18)
-
-Make the PyTorch model behave like the circuit, so the trained weights still work on the board. [PROPOSED]
-- **Weight quantization**: 256 levels (or 1024 if 10-bit digipots are chosen) using a straight-through estimator.
-- **Signed weights**: model whatever circuit trick is used (see Phase 4.2) including its range limits.
-- **Rail clipping**: hidden and output voltages saturate at the op-amp rails.
-- **Analog activation**: replace ReLU with the measured/simulated curve of the diode or transistor circuit.
-- **Component tolerance noise**: at each forward pass, perturb weights/gains by datasheet tolerances
-  (noise-aware training), so the network is robust to the parts actually soldered.
-- **Offsets**: per-neuron op-amp input offset voltage.
-
-**Exit criteria:** under 100 Monte Carlo "virtual boards" (random tolerances), the policy still meets its
-held-out maze score within an agreed margin.
+- Quantized weights (256 or 1024 levels) with a straight-through estimator.
+- Signed-weight scheme (D7) with its real range.
+- Rail clipping on every neuron; op-amp offsets; the measured/simulated activation curve (D6).
+- Tolerance noise injected on every forward pass during training.
+- **Exit:** across 100 Monte Carlo "virtual boards", held-out score stays within an agreed margin of the ideal network.
 
 ### Phase 4 — Circuit design and the Viability Gate (Feb 19 – Mar 11)
+- Choose parts on paper (D5, D6, D7) and check terminal voltage limits, wiper resistance, supplies and op-amp offset.
+- LTspice: one neuron → full network with the trained weights → Monte Carlo → (stretch) replay sim sensor traces through
+  the LTspice net and drive the sim car with its outputs.
+- Steering position loop (D4-B) in LTspice; motor speed stage.
+- **Viability Gate checklist:**
+  - [ ] Hardware-aware policy completes ≥ 90% of held-out sim mazes under Monte Carlo tolerances
+  - [ ] LTspice network matches PyTorch within ±5% of full scale
+  - [ ] Every chosen part has a datasheet-based error model in the sim
+  - [ ] BOM estimated and under budget
+  - [ ] Anay reviews and approves the design
 
-**4.1 Part selection [OPEN Q5, Q7].** Key constraints to check against datasheets:
-- Digipot **terminal voltage limits** (many only allow 0–5 V, or ±2.5 V on dual supply); signals must stay
-  inside them. Higher-voltage parts exist (e.g. ±15 V, 10-bit) at higher cost.
-- Digipot **end-to-end resistance tolerance** is poor (often ±20–30%), but **ratio** (wiper position) accuracy is
-  good, so prefer circuits that use the digipot as a **voltage divider**, not as an absolute resistor.
-- Wiper resistance, bandwidth (plenty here: the car needs only ~10–100 Hz), and whether settings survive power-off.
-- Op-amps: rail-to-rail, low offset, enough channels per package.
+### Phase 5 — RL (Mar 12 – Apr 1)
+- REINFORCE, then PPO, by hand (D13). Start from the imitation weights, with hardware-aware layers and randomization on.
+- Reward: progress along the centerline, a collision penalty, a near-wall clearance penalty, and a small penalty for jerky steering.
+- **Exit:** beats imitation on the held-out set, or a written analysis of why not.
 
-**4.2 Neuron circuit.** Each neuron = weighted sum + bias + activation. Candidate signed-weight approaches
-(choose with Anay):
-- Digipot divider between +x and −x (inverted copy of each input) → weight from −1 to +1 in 256 steps.
-- Separate positive and negative summing branches subtracted by a difference amplifier.
+### Phase 6 — Breadboard, real sensors, real car (Mar 12 – Apr 1)
+- Buy: car, sensors + spares, weight elements (both types for D5), op-amps, MCU board, spare servo.
+- Characterize sensors on cardboard at known distances and angles; measure crosstalk between neighbors; update the sim.
+- Breadboard: one neuron with a digipot vs one with an MDAC, then one full layer. Analog PWM steering (D4-A) to get the car moving early.
+- Measure the car: wheelbase, steering range, speed vs. voltage. Update the sim and retrain if needed.
+- (Stretch) prototype the DIY analog IR sensor (D2-E).
 
-**4.3 LTspice verification.**
-1. Simulate one neuron; sweep inputs; compare to PyTorch.
-2. Simulate the full network with the trained weights; compare outputs to PyTorch over the test-input set.
-3. **Monte Carlo** with real tolerances.
-4. **Closed loop (stretch)**: feed recorded sim sensor traces through the LTspice net and replay outputs in
-   the sim to confirm the car still drives.
+### Phase 7 — PCB (Apr 2 – Apr 29)
+- KiCad: power rails, sensor conditioning, network, steering loop, motor stage, MCU header, **a test point on every neuron**.
+- Two revisions planned. Bring-up order: power → weight load → each neuron → full board vs. PyTorch.
+- Calibration (D14).
 
-**4.4 Actuator interface [OPEN Q4].** Hobby steering servos expect a pulse-width signal. Analog options:
-(a) generate the pulse width with a ramp + comparator (analog PWM), or
-(b) remove the servo electronics and close an analog position loop around the steering motor + pot (more work,
-more impressive). Drive motor: comparator-based PWM into an H-bridge or a linear stage.
-
-**4.5 Viability Gate — go/no-go to buy parts [PROPOSED criteria]:**
-- [ ] Hardware-aware network completes ≥ 90% of held-out sim mazes under Monte Carlo tolerances.
-- [ ] LTspice full-network output matches PyTorch within ±5% of full scale.
-- [ ] Every chosen part has a datasheet-backed error model in the sim.
-- [ ] BOM estimated and under budget.
-- [ ] Anay reviews and approves the full design.
-
-If the gate fails: fix the weakest link (bigger net, better parts, more robust training) and repeat Phases 3–4.
-
-### Phase 5 — RL fine-tuning (Mar 12 – Apr 1, parallel with Phase 6)
-
-**[DECIDED: RL after imitation.]** [PROPOSED details]
-1. Implement **REINFORCE** by hand to understand policy gradients.
-2. Implement **PPO** by hand (own code, not Stable-Baselines) — the standard method for this kind of task.
-3. Reward design: progress along the corridor, penalty for collision and near-wall clearance, small penalty
-   for jerky steering.
-4. Start from the imitation weights; keep all hardware-aware layers and domain randomization on.
-5. Compare against the imitation policy on the same held-out mazes.
-
-**Exit criteria:** RL policy beats the imitation policy, or a written explanation of why not (also a valid result).
-
-### Phase 6 — Breadboard and real sensors (Mar 12 – Apr 1)
-
-Parts are bought only after the Viability Gate.
-- Buy the RC car, sensors (+ spares), digipots, op-amps, an MCU board.
-- **Characterize real sensors** on cardboard at known distances; compare to the datasheet; update the sim.
-- Measure crosstalk between adjacent IR sensors (Risk R4).
-- Breadboard one neuron, then one full layer; compare to LTspice and PyTorch.
-- Measure the real car: wheelbase, steering limits, speed vs. throttle; update the sim and retrain if needed.
-
-### Phase 7 — PCB design, fab, bring-up (Apr 2 – Apr 29)
-
-- KiCad schematic + layout: power (split rails if needed), sensor conditioning, network, actuator drivers,
-  MCU header for weight loading, **test points on every neuron output**.
-- Plan for **two board revisions**.
-- Bring-up: power → MCU loads weights → verify each neuron → full board vs. PyTorch.
-- **Calibration [OPEN Q8]**: measure the real board's transfer function and fine-tune the weights in PyTorch to
-  match this specific board ("hardware-in-the-loop" correction). This is a highly impressive step and fixes
-  tolerance errors that training alone can't.
-
-### Phase 8 — Car integration and real-world tuning (Apr 30 – May 27)
-
-- Mount sensors at the sim angles; mount the board; wire actuators.
-- Build cardboard mazes, including layouts never used in tuning.
-- Log failures, reproduce them in the sim, retrain, reload weights. Real data collected here can be used to
-  fine-tune (Anay's plan: real data after viability).
-- Measure success criteria S1–S5.
+### Phase 8 — Car integration and real tuning (Apr 30 – May 27)
+- Mount sensors at the sim angles and the board on the car; build mazes including never-seen layouts.
+- Failure → reproduce in the sim → retrain → reload. Real data can be used to fine-tune [DECIDED: real data after viability].
+- Measure S1–S5.
 
 ### Phase 9 — Demo and write-up (May 28 – Jun 15)
-
-- Demo video: unseen layouts, oscilloscope on neuron outputs, MCU visibly idle.
-- Write-up: architecture, training, hardware-aware methods, sim-to-real results, lessons.
-- Clean repo with reproducible training and LTspice files.
+- Video: unseen layouts, an oscilloscope on the neuron outputs, the MCU unplugged.
+- Write-up: architecture, training, hardware-aware methods, sim-to-real results, lessons learned.
 
 ---
 
-## 5. Budget (rough, verify prices at purchase time)
+## 7. Budget (rough)
 
 | Item | Estimate |
 |------|----------|
-| Brushed RC car (1/10 or 1/16 scale) | $100 – 300 |
-| IR sensors (8 + spares) | $100 – 200 |
-| Digipots (depends on network size and channel count) | $100 – 400 |
-| Op-amps, passives, connectors, MCU board | $100 – 200 |
+| RC car (D1-A or B) | $100 – 200 |
+| Sensors, 8 + 4 spares (D2-B/C) | $180 – 250 |
+| DIY IR parts (stretch) | $30 |
+| Weight elements, both types for comparison + board quantity | $200 – 500 |
+| Op-amps, passives, H-bridges, MCU board, spare servos | $100 – 200 |
 | PCB fab + assembly, 2 revisions | $150 – 400 |
-| Batteries, mounts, cardboard, misc | $50 – 150 |
-| **Total** | **~$600 – 1,650** (under the ~$2,000 limit) |
+| Batteries, mounts, cardboard, misc. | $50 – 150 |
+| **Total** | **~$800 – 1,700**, under $2,000 |
 
 ---
 
-## 6. Risks and mitigations
+## 8. Risks
 
 | # | Risk | Mitigation |
 |---|------|-----------|
-| R1 | Digipot tolerance/limits break weight accuracy | Divider-mode circuits, tolerance-aware training, board calibration |
-| R2 | Op-amp offsets accumulate across layers | Low-offset parts, bias trims, offsets modeled in training |
-| R3 | IR fold-back below min range makes close walls look far | Recess sensors, model fold-back in sim, consider short-range sensors on the sides |
-| R4 | IR sensors interfere with each other | Measure in Phase 6; angle/shield sensors; model it in sim |
-| R5 | Sim-to-real gap | Datasheet-based noise, domain randomization, real sensor/car characterization, real-data fine-tune |
-| R6 | Reactive network can't solve mazes with dead ends | Define maze rules (Q9); train wall-following behavior |
-| R7 | RL doesn't converge on tiny noisy net | Start from imitation weights; imitation policy is a fallback |
-| R8 | Schedule slip | Viability Gate is the main checkpoint; re-plan here if a phase slips > 1 week |
+| R1 | Weight-element tolerance and limits | Divider/ratio circuits (D7), tolerance-aware training, calibration (D14) |
+| R2 | Op-amp offsets add up across layers | Low-offset op-amps, bias trim, offsets modeled in training |
+| R3 | IR fold-back: very close walls read as far | Recess sensors behind the bumper; short-range sensors on the sides (D2-C); model it |
+| R4 | IR sensors interfere with each other | Measure in Phase 6; angle and shield them; model it |
+| R5 | Sim-to-real gap | Datasheet noise, domain randomization, real characterization, real-data fine-tune |
+| R6 | Reactive network fails in complex mazes | Maze rules (D12), memory study (D11) |
+| R7 | RL doesn't converge | Start from imitation weights; imitation policy is the fallback |
+| R8 | Schedule slips | Viability Gate checkpoint; re-plan here |
 
 ---
 
-## 7. Decision log
+## 9. Decision log
 
 | Date | Decision |
 |------|----------|
-| 2026-12-17 | Analog MLP with digipot weights; MCU only loads weights |
-| 2026-12-17 | ~8 front IR distance sensors; everything analog including conditioning and motor drive |
-| 2026-12-17 | No memristors (cost); neuromorphic deferred until after this project; optical ruled out |
-| 2026-12-17 | Simulator first (F1Tenth Gym, 8 lidar beams as IR sensors); real data after viability |
-| 2026-12-17 | Imitation learning, then RL (exposure to two methods; RL preferred if imitation adds nothing) |
-| 2026-12-17 | Must generalize to unseen cardboard maze layouts |
-| 2026-12-17 | Budget < ~$2,000, no purchases before viability; target May–June 2027 |
+| 2026-12-17 | Analog MLP; MCU only loads weights; digipots (no memristors, for cost) |
+| 2026-12-17 | ~8 IR distance sensors; everything analog including conditioning and motor drive; brushed RC car |
+| 2026-12-17 | Neuromorphic deferred; optical ruled out |
+| 2026-12-17 | Sim first (F1Tenth Gym, 8 beams); real data after viability |
+| 2026-12-17 | Imitation learning, then RL |
+| 2026-12-17 | Must generalize to unseen cardboard layouts; budget < $2,000; target May–June 2027 |
 
 ---
 
-## 8. v2 (after this project)
-
-Drive to a commanded point in a room while avoiding boxes. Needs a sense of "where the point is"
-(e.g. odometry, a beacon, or a bearing sensor) as an extra network input. Neuromorphic/spiking comparison
-board is also a candidate follow-up.
-
----
-
-## 9. How we work
-
-- Anay must understand every important step. Claude explains, Anay approves; premade tool setup can be fast-tracked.
-- No silent assumptions: anything not agreed goes into Section 11 first.
-- Every phase ends with its exit criteria checked and results logged in `docs/`.
+## 10. After this project
+- **v2:** drive to a commanded point in a room while avoiding boxes. This needs a bearing-to-goal input. A fully analog
+  option: an IR beacon at the goal plus two angled photodiodes give a left/right difference voltage, so it stays analog.
+- A neuromorphic/spiking comparison board.
 
 ---
 
-## 10. Key references
+## 11. Decisions needed first (for Phases 0–1)
 
+1. **D1 Car**: Claude suggests a 1/16 Donkey-Car-class truck (or a TT-02 kit if you want to build it).
+2. **D2 Sensors + the "analog purity" question**: Claude suggests GP2Y0A60SZ forward with GP2Y0A41 on the sides, with the DIY analog IR as a stretch.
+3. **D12 Maze rules**: Claude suggests a single continuous path for S1.
+4. **2.2 Sensor fan**: ±90° coverage instead of front-only.
+5. **2.3 Own vectorized sim** alongside F1Tenth Gym.
+6. **S1–S5** success numbers.
+
+The other decisions (D3–D11, D13, D14) can wait until their phase.
+
+---
+
+## 12. Key references
 - F1Tenth Gym: https://github.com/f1tenth/f1tenth_gym
 - Sharp GP2Y0A21YK0F datasheet: https://cdn.sparkfun.com/assets/6/3/5/0/4/GP2Y0A21YK.pdf
+- Sharp GP2Y0A60SZ (Pololu): https://www.pololu.com/product/2467
+- Sharp GP2Y0A41SK0F (Pololu): https://www.pololu.com/product/2464
 - AD5204/AD5206 digipot datasheet: https://www.analog.com/media/en/technical-documentation/data-sheets/ad5204_5206.pdf
-- ADI "Choosing the Correct Digipot": https://www.analog.com/media/jp/training-seminars/design-handbooks/Choosing_the_Correct_Digipot.pdf
-
----
-
-## 11. Open questions
-
-Each needs Anay's answer. Defaults are suggestions only.
-
-| # | Question | Suggested default | Needed by |
-|---|----------|-------------------|-----------|
-| Q1 | Which RC car / scale? (sets maze size, speed, sensor range) | 1/10 or 1/16 brushed car with a separate steering servo | Phase 1 |
-| Q2 | Which IR sensor part? Is a sensor module with internal electronics but analog output acceptable as "analog"? | GP2Y0A21YK0F (10–80 cm); yes, treat as sensor | Phase 1 |
-| Q3 | Network outputs: steering only (fixed analog throttle) or steering + speed? | Steering + speed (more impressive); steering-only as fallback | Phase 2 |
-| Q4 | Steering: keep stock servo with analog-generated PWM, or replace with an analog position loop? | Analog PWM first; position loop as stretch | Phase 4 |
-| Q5 | Network size/topology | Decided by Phase 2 size study | Phase 2 |
-| Q6 | Activation circuit: diode ReLU-like, or transistor differential-pair tanh-like? | Compare in LTspice | Phase 3 |
-| Q7 | Digipot family (8-bit vs 10-bit, voltage range, volatile vs non-volatile) | Choose after Q5 | Phase 4 |
-| Q8 | During calibration only (not driving), may the MCU read board outputs with its ADC? | Yes, as test equipment only | Phase 7 |
-| Q9 | Maze rules: one continuous path (no dead ends), or real maze with branches the car must solve? | Continuous path with branches handled by wall-following | Phase 1 |
-| Q10 | Imitation expert: hand-written controller or privileged full-map planner? | Privileged planner | Phase 2 |
-| Q11 | Confirm the success-criteria numbers in Section 1 | As written | Phase 0 |
-| Q12 | Corridor width / maze size you can physically build | ~2–3× car width | Phase 1 |
+- ADI, Choosing the Correct Digipot: https://www.analog.com/media/jp/training-seminars/design-handbooks/Choosing_the_Correct_Digipot.pdf
+- ADI AN-1497, bipolar MDAC configuration: https://www.analog.com/en/resources/app-notes/an-1497.html
+- ADI AN-1498, MDAC as a programmable gain element: https://www.analog.com/en/resources/app-notes/an-1498.html

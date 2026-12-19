@@ -253,7 +253,7 @@ recurrent neuron, and picks one.
 | B. Branches and dead ends | Choose branches, escape dead ends | Needs wall-following + wide dead ends |
 | C. Open room with boxes | Wander safely | Yes, but overlaps with v2 |
 
-### D13 — How "from scratch" [DECIDED 2026-12-18: step 3 by videos/reading, not hand-coded; step 1 replaced by a one-evening gradient check (pending Anay's OK); steps 2, 4, 5 as written]
+### D13 — How "from scratch" [DECIDED 2026-12-18: step 3 by videos/reading, not hand-coded; step 1 replaced by a one-evening gradient check (pending Anay's OK); step 5a dropped, PPO built up incrementally; steps 2, 4, 5b as written]
 
 The idea: write by hand anything whose understanding matters, and use a library only after you could have written it yourself.
 
@@ -265,6 +265,8 @@ The idea: write by hand anything whose understanding matters, and use a library 
 | 4. Imitation + DAgger | Your own loops: collect expert data → train → let the student drive → ask the expert for the correct action at the states the student visited → add those to the data → retrain | ~200 lines | Learn supervised learning and distribution shift |
 | 5a. REINFORCE | Drive whole episodes, compute the return, and raise the probability of actions in proportion to how well the episode went | ~100 lines | The simplest policy-gradient method: the core idea of RL |
 | 5b. PPO | Add a value network (critic) to estimate how much better than expected an action was (GAE), a clipped objective that keeps each update small, and minibatch epochs. Debug against **CleanRL's single-file PPO** (~300 readable lines) as a reference, not by copying it | ~300–400 lines | The standard modern method; a robust policy needs it |
+
+**Step 5a dropped [DECIDED 2026-12-18].** PPO is written directly, but built in stages so each part is tested alone: (1) policy network + plain policy-gradient loss, with no critic and no clipping, on a trivial task (e.g. drive straight down an empty corridor); (2) add the value network and advantages (GAE); (3) add the clipped objective and minibatch epochs; (4) switch to the full maze sim.
 
 **Step 1 replacement [RECOMMENDED]:** instead of a full NumPy MLP, one evening: on paper, derive the gradients of a tiny network (2 inputs → 1 ReLU neuron → 1 output, MSE loss), then check your numbers against PyTorch autograd for the same values. Why it's worth keeping even this much: Phase 3 needs custom layers where the math breaks on purpose. A 256-step quantizer has zero gradient almost everywhere, so training only works with a *straight-through estimator* (pretend the step function is a straight line during backprop). Rail clipping kills gradients the same way. Debugging those is far easier if you have traced a gradient by hand once.
 

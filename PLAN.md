@@ -174,7 +174,7 @@ It doesn't affect the sims (weights are modeled as 256-step values with toleranc
 ### D6 — Activation circuit [DECIDED for now: ReLU via op-amp precision rectifier; tanh (BJT differential pair) kept as an alternative]
 The measured activation curve goes into training (Phase 3).
 
-### D7 — Signed weights [LEANING A; Anay wants more detail before finalizing]
+### D7 — Signed weights [DECIDED: A, inverted input + divider]
 
 **The problem.** A digipot is a resistor with a sliding tap (the wiper). Used as a divider between two voltages, the wiper
 outputs a point between them. Between `x` and ground it can only make `x·(0…1)`: it can shrink a signal but never flip its sign.
@@ -206,7 +206,7 @@ Note: memory (D11) adds a few weights.
 
 ### D9 — Simulator [DECIDED: F1Tenth Gym first, then our own vectorized sim that Anay writes, fully understands and owns]
 
-### D10 — Imitation expert [DISCUSS; recommended: start with A to build the pipeline, then switch to B and compare]
+### D10 — Imitation expert [DECIDED: start with A to build the pipeline, then switch to B (pure pursuit, look-ahead capped at sensor range) and compare]
 
 | Expert | Pros | Cons |
 |--------|------|------|
@@ -253,7 +253,7 @@ recurrent neuron, and picks one.
 | B. Branches and dead ends | Choose branches, escape dead ends | Needs wall-following + wide dead ends |
 | C. Open room with boxes | Wander safely | Yes, but overlaps with v2 |
 
-### D13 — How "from scratch" [Anay to confirm scope after this explanation]
+### D13 — How "from scratch" [DECIDED 2026-12-18: step 3 by videos/reading, not hand-coded; step 1 replaced by a one-evening gradient check (pending Anay's OK); steps 2, 4, 5 as written]
 
 The idea: write by hand anything whose understanding matters, and use a library only after you could have written it yourself.
 
@@ -265,6 +265,8 @@ The idea: write by hand anything whose understanding matters, and use a library 
 | 4. Imitation + DAgger | Your own loops: collect expert data → train → let the student drive → ask the expert for the correct action at the states the student visited → add those to the data → retrain | ~200 lines | Learn supervised learning and distribution shift |
 | 5a. REINFORCE | Drive whole episodes, compute the return, and raise the probability of actions in proportion to how well the episode went | ~100 lines | The simplest policy-gradient method: the core idea of RL |
 | 5b. PPO | Add a value network (critic) to estimate how much better than expected an action was (GAE), a clipped objective that keeps each update small, and minibatch epochs. Debug against **CleanRL's single-file PPO** (~300 readable lines) as a reference, not by copying it | ~300–400 lines | The standard modern method; a robust policy needs it |
+
+**Step 1 replacement [RECOMMENDED]:** instead of a full NumPy MLP, one evening: on paper, derive the gradients of a tiny network (2 inputs → 1 ReLU neuron → 1 output, MSE loss), then check your numbers against PyTorch autograd for the same values. Why it's worth keeping even this much: Phase 3 needs custom layers where the math breaks on purpose. A 256-step quantizer has zero gradient almost everywhere, so training only works with a *straight-through estimator* (pretend the step function is a straight line during backprop). Rail clipping kills gradients the same way. Debugging those is far easier if you have traced a gradient by hand once.
 
 **Total ML learning effort:** about 3–4 weeks spread across Phases 0, 2 and 5, which is already in the timeline.
 **If it's too much, cut in this order:** (1) skip the NumPy step and verify a single gradient by hand instead; (2) hand-write
@@ -435,15 +437,15 @@ The Viability Gate (Phase 4) asks one question: does a network that is constrain
 **Needed before or during the sim phases (0–4):**
 | Decision | Needed by | Status |
 |---|---|---|
-| D13 "from scratch" scope | Phase 0 (now) | Open |
+| D13 "from scratch" scope | Phase 0 (now) | Decided (step 1 pending) |
 | D2 sensor curves, ranges, latency, fan angles (models only, not final parts) | Phase 1 | Decided for planning |
 | D1 car parameters (randomized 1/16–1/10, not a model) | Phase 1 | Decided |
 | D12 maze type A | Phase 1 | Decided |
 | D3 outputs: steering + speed | Phase 2 | Decided |
-| D10 imitation expert | Phase 2 (late Jan) | Open |
+| D10 imitation expert | Phase 2 (late Jan) | Decided |
 | D8 starting size, D11 memory | Phase 2 | Decided (the type of memory is chosen in the sim) |
 | D6 activation curve (ReLU) | Phase 3 | Decided |
-| D7 signed-weight scheme (sets weight range and step pattern in training) | Phase 3 (early Feb) | Leaning A |
+| D7 signed-weight scheme (sets weight range and step pattern in training) | Phase 3 (early Feb) | Decided: A |
 | D5 only as "256 steps ± tolerance" | Phase 3 | Decided as a model |
 | Gate thresholds (Phase 4 checklist) | Phase 4 | Proposed |
 
@@ -453,10 +455,8 @@ The Viability Gate (Phase 4) asks one question: does a network that is constrain
 
 ## 11. Still open
 
-1. **D7**: confirm option A after reading the explanation.
 2. **D4**: confirm B after reading about option C.
-3. **D10**: confirm the plan to start with expert A, then switch to B.
-4. **D13**: confirm the "from scratch" scope, or say what to cut.
+4. **D13 step 1**: OK the one-evening gradient check instead of the NumPy MLP.
 5. **S1–S5** success numbers (Section 1).
 6. **At purchase time:** D1 car (compare availability), D5 digipot vs MDAC, final sensor parts.
 

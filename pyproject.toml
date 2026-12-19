@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "analogcar"
+version = "0.0.1"
+description = "Autonomous RC car driven by an analog neural network: simulation and training code"
+requires-python = ">=3.10"
+dependencies = [
+    # F1Tenth Gym, v1.0.0 branch (gymnasium API), pinned to one commit so results stay reproducible.
+    "f1tenth_gym @ git+https://github.com/f1tenth/f1tenth_gym.git@5a301bd0ae1ceaf7dec653e7549c8d099db58a6b",
+    "numpy",
+    "matplotlib",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[tool.setuptools]
+packages = ["sim", "learn"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

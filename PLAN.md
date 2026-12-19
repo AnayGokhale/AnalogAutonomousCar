@@ -336,7 +336,7 @@ It is time-boxed to two weeks.
 - Choose parts on paper (D5, D6, D7) and check terminal voltage limits, wiper resistance, supplies and op-amp offset.
 - LTspice: one neuron → full network with the trained weights → Monte Carlo → (stretch) replay sim sensor traces through
   the LTspice net and drive the sim car with its outputs.
-- Steering position loop (D4-B) in LTspice; motor speed stage.
+- Steering position loop (D4-B) and motor speed stage in LTspice are **not** gate items; they move to Phase 6.
 - **Viability Gate checklist:**
   - [ ] Hardware-aware policy completes ≥ 90% of held-out sim mazes under Monte Carlo tolerances
   - [ ] LTspice network matches PyTorch within ±5% of full scale
@@ -425,6 +425,29 @@ It is time-boxed to two weeks.
 - **v2:** drive to a commanded point in a room while avoiding boxes. This needs a bearing-to-goal input. A fully analog
   option: an IR beacon at the goal plus two angled photodiodes give a left/right difference voltage, so it stays analog.
 - A neuromorphic/spiking comparison board.
+
+---
+
+## 10b. What viability needs vs. what can wait
+
+The Viability Gate (Phase 4) asks one question: does a network that is constrained like the real circuit still drive unseen mazes in the sim, and does an LTspice model of that circuit match it?
+
+**Needed before or during the sim phases (0–4):**
+| Decision | Needed by | Status |
+|---|---|---|
+| D13 "from scratch" scope | Phase 0 (now) | Open |
+| D2 sensor curves, ranges, latency, fan angles (models only, not final parts) | Phase 1 | Decided for planning |
+| D1 car parameters (randomized 1/16–1/10, not a model) | Phase 1 | Decided |
+| D12 maze type A | Phase 1 | Decided |
+| D3 outputs: steering + speed | Phase 2 | Decided |
+| D10 imitation expert | Phase 2 (late Jan) | Open |
+| D8 starting size, D11 memory | Phase 2 | Decided (the type of memory is chosen in the sim) |
+| D6 activation curve (ReLU) | Phase 3 | Decided |
+| D7 signed-weight scheme (sets weight range and step pattern in training) | Phase 3 (early Feb) | Leaning A |
+| D5 only as "256 steps ± tolerance" | Phase 3 | Decided as a model |
+| Gate thresholds (Phase 4 checklist) | Phase 4 | Proposed |
+
+**Can wait until after the gate:** final car model and availability (D1), exact sensor parts and DIY IR (D2), digipot vs MDAC and the specific part (D5), the steering circuit design (D4; the sim only needs a randomized steering lag), calibration (D14), final S1–S5 numbers, PCB.
 
 ---
 

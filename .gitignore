@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+# generated outputs
+runs/
+outputs/
+*.npz
+# KiCad / LTspice scratch files
+hw/**/*-backups/
+hw/**/*.raw
+hw/**/*.log
+hw/**/fp-info-cache

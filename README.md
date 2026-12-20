@@ -24,8 +24,9 @@ Python 3.10 or newer.
 python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"            # installs F1Tenth Gym at the pinned commit too
-pytest                             # 4 quick checks of the sensor setup
-python -m sim.examples.drive_baseline   # drives the test loop, writes outputs/baseline_test_loop.png
+pytest                             # quick checks of the sensor setup and scoring helpers
+python -m sim.examples.drive_baseline --A 1.6   # one run, saved to its own outputs/runs/<date-time>_.../ folder
+python -m sim.examples.sweep_gain               # sweep A, saved to outputs/sweeps/<date-time>/
 ```
 
 See `sim/README.md` for how the 8 beams are picked and what is still left for Phase 1.

@@ -97,7 +97,7 @@ def main():
     p.add_argument("--a-step", type=float, default=0.2)
     p.add_argument("--speeds", type=float, nargs="+", default=[1.0], help="m/s, one sweep line per speed")
     p.add_argument("--noise", type=float, default=0.0, help="extra Gaussian sensor noise, metres")
-    p.add_argument("--seeds", type=int, default=1, help="repeats of each (A, speed) with different noise seeds")
+    p.add_argument("--seeds", type=int, default=1, help="repeats of each (A, speed), run with seeds 0..N-1 so each repeat gets different random sensor noise")
     p.add_argument("--laps", type=int, default=2, help="stop a run after this many laps")
     p.add_argument("--workers", type=int, default=max(os.cpu_count() - 1, 1))
     p.add_argument("--out", type=pathlib.Path, default=pathlib.Path("outputs/sweeps"))

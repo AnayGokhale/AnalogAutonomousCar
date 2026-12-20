@@ -140,6 +140,11 @@ def run_episode(A: float, speed: float = 1.0, track=None, max_time_s: float = 60
     rng = np.random.default_rng(seed)
     max_range = env.max_range_m
 
+    # F1Tenth re-creates each car's lidar-noise generator from the car's own `seed` on every reset
+    # (the seed passed to env.reset does not reach it), so set that too, or every episode would
+    # get the exact same 1 cm lidar noise.
+    for agent in env.unwrapped.sim.agents:
+        agent.seed = seed
     obs, _ = env.reset(seed=seed)
     poses, readings, steers, wheels, wall_d = [], [], [], [], []
     s_prev = None

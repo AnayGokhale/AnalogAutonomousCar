@@ -1,74 +1,43 @@
-"""Smoke test: drive the test loop with the Phase 0 baseline and save a plot.
+"""Drive the test loop once with the Phase 0 baseline  steering = A * (L - R)  and save the result.
 
-    python -m sim.examples.drive_baseline            # writes outputs/baseline_test_loop.png
+    python -m sim.examples.drive_baseline                       # A=0.6, v=1 m/s
+    python -m sim.examples.drive_baseline --A 1.6 --speed 1.5   # try other values
+    python -m sim.examples.drive_baseline --A 1.6 --noise 0.03 --seed 4
 
-Baseline from the plan:  steering = A * (R - L)  at constant speed.
+Every run gets its own folder, so nothing is overwritten:
+    outputs/runs/<date-time>_A1.60_v1_n0_s0/  path.png  scores.json  trace.npz
 
-Sign convention, worth checking against your own derivation:
-- F1Tenth steering is positive = turn LEFT.
-- Here L and R are DISTANCES (metres). More room on the left (L > R) should turn left, so in
-  distance terms the law is  steering = A * (L - R)  with A > 0.
-- On the real car the IR sensors output a voltage that RISES as the wall gets closer, so in
-  voltage terms the same law becomes  steering = A * (V_R - V_L)  -> the plan's "A * (R - L)".
-L is the mean of the 4 left sensors and R the mean of the 4 right ones. A and SPEED are
-untuned placeholders: tuning A and recording scores is the next Phase 0 step.
+The controller and the scoring live in sim/baseline.py. To try many values of A at once, use
+sim/examples/sweep_gain.py.
 """
 from __future__ import annotations
 
+import argparse
 import pathlib
 
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-import numpy as np
-
 from sim import make_env, test_loop
-
-A = 0.6          # rad of steering per metre of left/right imbalance (placeholder)
-SPEED = 1.0      # m/s (placeholder)
-MAX_STEPS = 6000  # 0.01 s per step -> 60 s
-
-
-def baseline(dist: np.ndarray) -> float:
-    right, left = dist[:4].mean(), dist[4:].mean()   # sensors are ordered right -> left
-    return A * (left - right)
+from sim.baseline import TrackGeometry, run_episode, run_tag, save_run, timestamp, unique_dir
 
 
 def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--A", type=float, default=0.6, help="steering gain, rad per metre of L-R imbalance")
+    p.add_argument("--speed", type=float, default=1.0, help="constant speed, m/s")
+    p.add_argument("--noise", type=float, default=0.0, help="extra Gaussian sensor noise, metres")
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--max-time", type=float, default=60.0, help="seconds of sim time before giving up")
+    p.add_argument("--out", type=pathlib.Path, default=pathlib.Path("outputs/runs"))
+    args = p.parse_args()
+
     track = test_loop()
     env = make_env(track)
-    obs, _ = env.reset()
-    poses, readings = [], []
-    for step in range(MAX_STEPS):
-        steer = baseline(obs)
-        obs, _, terminated, truncated, info = env.step(np.array([[steer, SPEED]]))
-        state = env.unwrapped.sim.agents[0].state
-        poses.append((state[0], state[1], state[4]))
-        readings.append(obs)
-        if terminated or truncated:
-            break
-    crashed = bool(env.unwrapped.sim.collisions[0])
-    laps = int(env.unwrapped.lap_counts[0])
-    print(f"steps={step + 1}  sim_time={(step + 1) * 0.01:.1f}s  crashed={crashed}  laps={laps}")
-
-    poses = np.array(poses)
-    out = pathlib.Path("outputs"); out.mkdir(exist_ok=True)
-    fig, ax = plt.subplots(figsize=(6, 7))
-    spec = track.spec
-    h, w = track.occupancy_map.shape
-    extent = [spec.origin[0], spec.origin[0] + w * spec.resolution, spec.origin[1], spec.origin[1] + h * spec.resolution]
-    ax.imshow(track.occupancy_map, origin="lower", extent=extent, cmap="gray")
-    ax.plot(poses[:, 0], poses[:, 1], "-", color="tab:blue", lw=1.5, label="car path")
-    # draw the 8 sensor rays at a few points along the path
-    for i in range(0, len(poses), max(len(poses) // 12, 1)):
-        x, y, yaw = poses[i]
-        for ang, d in zip(env.actual_angles_deg, readings[i]):
-            a = yaw + np.deg2rad(ang)
-            ax.plot([x, x + d * np.cos(a)], [y, y + d * np.sin(a)], color="tab:orange", lw=0.6)
-    ax.set_title(f"Baseline A={A}, v={SPEED} m/s: crashed={crashed}, laps={laps}")
-    ax.set_xlabel("x (m)"); ax.set_ylabel("y (m)"); ax.legend(loc="upper right")
-    fig.tight_layout(); fig.savefig(out / "baseline_test_loop.png", dpi=120)
-    print("saved", out / "baseline_test_loop.png")
+    result = run_episode(args.A, args.speed, track=track, env=env, geometry=TrackGeometry(track),
+                         max_time_s=args.max_time, noise_std=args.noise, seed=args.seed)
+    out_dir = unique_dir(args.out, f"{timestamp()}_{run_tag(result)}")
+    save_run(result, track, env.actual_angles_deg, out_dir)
+    for k, v in result.scores().items():
+        print(f"  {k:22s} {v}")
+    print("saved", out_dir)
 
 
 if __name__ == "__main__":

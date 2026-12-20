@@ -253,7 +253,7 @@ recurrent neuron, and picks one.
 | B. Branches and dead ends | Choose branches, escape dead ends | Needs wall-following + wide dead ends |
 | C. Open room with boxes | Wander safely | Yes, but overlaps with v2 |
 
-### D13 — How "from scratch" [DECIDED 2026-12-18: step 3 by videos/reading, not hand-coded; step 1 replaced by a one-evening gradient check (pending Anay's OK); step 5a dropped, PPO built up incrementally; steps 2, 4, 5b as written]
+### D13 — How "from scratch" [DECIDED 2026-12-18: step 3 by videos/reading, not hand-coded; step 1 replaced by a one-evening gradient check; step 5a dropped, PPO built up incrementally; steps 2, 4, 5b as written]
 
 The idea: write by hand anything whose understanding matters, and use a library only after you could have written it yourself.
 
@@ -268,7 +268,7 @@ The idea: write by hand anything whose understanding matters, and use a library 
 
 **Step 5a dropped [DECIDED 2026-12-18].** PPO is written directly, but built in stages so each part is tested alone: (1) policy network + plain policy-gradient loss, with no critic and no clipping, on a trivial task (e.g. drive straight down an empty corridor); (2) add the value network and advantages (GAE); (3) add the clipped objective and minibatch epochs; (4) switch to the full maze sim.
 
-**Step 1 replacement [RECOMMENDED]:** instead of a full NumPy MLP, one evening: on paper, derive the gradients of a tiny network (2 inputs → 1 ReLU neuron → 1 output, MSE loss), then check your numbers against PyTorch autograd for the same values. Why it's worth keeping even this much: Phase 3 needs custom layers where the math breaks on purpose. A 256-step quantizer has zero gradient almost everywhere, so training only works with a *straight-through estimator* (pretend the step function is a straight line during backprop). Rail clipping kills gradients the same way. Debugging those is far easier if you have traced a gradient by hand once.
+**Step 1 replacement [DECIDED 2026-12-19]:** instead of a full NumPy MLP, one evening: on paper, derive the gradients of a tiny network (2 inputs → 1 ReLU neuron → 1 output, MSE loss), then check your numbers against PyTorch autograd for the same values. Why it's worth keeping even this much: Phase 3 needs custom layers where the math breaks on purpose. A 256-step quantizer has zero gradient almost everywhere, so training only works with a *straight-through estimator* (pretend the step function is a straight line during backprop). Rail clipping kills gradients the same way. Debugging those is far easier if you have traced a gradient by hand once.
 
 **Total ML learning effort:** about 3–4 weeks spread across Phases 0, 2 and 5, which is already in the timeline.
 **If it's too much, cut in this order:** (1) skip the NumPy step and verify a single gradient by hand instead; (2) hand-write
@@ -439,7 +439,7 @@ The Viability Gate (Phase 4) asks one question: does a network that is constrain
 **Needed before or during the sim phases (0–4):**
 | Decision | Needed by | Status |
 |---|---|---|
-| D13 "from scratch" scope | Phase 0 (now) | Decided (step 1 pending) |
+| D13 "from scratch" scope | Phase 0 (now) | Decided |
 | D2 sensor curves, ranges, latency, fan angles (models only, not final parts) | Phase 1 | Decided for planning |
 | D1 car parameters (randomized 1/16–1/10, not a model) | Phase 1 | Decided |
 | D12 maze type A | Phase 1 | Decided |
@@ -458,7 +458,6 @@ The Viability Gate (Phase 4) asks one question: does a network that is constrain
 ## 11. Still open
 
 2. **D4**: confirm B after reading about option C.
-4. **D13 step 1**: OK the one-evening gradient check instead of the NumPy MLP.
 5. **S1–S5** success numbers (Section 1).
 6. **At purchase time:** D1 car (compare availability), D5 digipot vs MDAC, final sensor parts.
 
